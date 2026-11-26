@@ -1,60 +1,74 @@
 from org.csstudio.display.builder.runtime.script import PVUtil, ScriptUtil
-#import os
 
-StopPrevAcq=True;
+StopPrevAcq = True
+PV_TIMEOUT_MS = 2000
+
 logger = ScriptUtil.getLogger()
-pv = PVUtil.getString(pvs[0])
-print("User selection: " + pv)
-#logger.info("SELECTION: " + pv)
 
-#if device_actual and pv:
-if pv:
+
+def read_string(name):
+    """Read a PV as string; never raise, always release the PV."""
+    pv = None
+    try:
+        pv = PVUtil.createPV(name, PV_TIMEOUT_MS)
+        return PVUtil.getString(pv)
+    except Exception as e:
+        logger.warning("reloadpanel: cannot read " + name + ": " + str(e))
+        return None
+    finally:
+        if pv is not None:
+            try:
+                PVUtil.releasePV(pv)
+            except Exception:
+                pass
+
+
+def write_value(name, value):
+    pv = None
+    try:
+        pv = PVUtil.createPV(name, PV_TIMEOUT_MS)
+        pv.write(value)
+        return True
+    except Exception as e:
+        logger.warning("reloadpanel: cannot write " + name + ": " + str(e))
+        return False
+    finally:
+        if pv is not None:
+            try:
+                PVUtil.releasePV(pv)
+            except Exception:
+                pass
+
+
+sel = PVUtil.getString(pvs[0])
+print("User selection: " + sel)
+
+vals = sel.split(" (") if sel else []
+if len(vals) > 1:  # "NULL" / empty selection -> nothing to do
+    cam_name = vals[0]
     mydev = widget.getEffectiveMacros().getValue("DEVICE")
     old_cam = widget.getEffectiveMacros().getValue("CAM")
 
-    combo = ScriptUtil.findWidgetByName(widget,"CamMenu")
-    device_list=combo.getItems()
+    if old_cam == cam_name:
+        pass  # same camera, no reload needed
+    else:
+        if StopPrevAcq and old_cam:
+            combo = ScriptUtil.findWidgetByName(widget, "CamMenu")
+            if any(old_cam in d for d in combo.getItems()):
+                if write_value(mydev + ":" + old_cam + ":Acquire", 0):
+                    print("Stopped acquisition of the previous camera: " + old_cam)
 
-    for device in device_list:
-        if old_cam is not None and old_cam in device and StopPrevAcq==True:
-            #stop acquire
-            try:
-                pv00=PVUtil.createPV(mydev+":"+old_cam+":Acquire",100)
-                pv00.setValue(0)
-                print("Stopped acquisition of the previous camera: "+old_cam)
-            except:
-                logger.warning("Could not connect to previous camera '"+old_cam+"' to stop acquisition, skipping")
-            break  # Stop after finding the first match
-        else:
-            #print(old_cam+" not found in "+device)
-            pass;
+        # Camera model is informative only (HW macro): never block the switch on it
+        manuf = read_string(mydev + ":" + cam_name + ":Manufacturer_RBV")
+        model = read_string(mydev + ":" + cam_name + ":Model_RBV")
+        cam_model = (manuf or "Unknown") + "-" + (model or "Unknown")
+        print("Camera: " + cam_name + " Model: " + cam_model)
 
-    vals = pv.split(" (")
-    if len(vals) > 1: #skip if the ioc is not present (means the selection was NULL)
-        cam_name=vals[0]
-        #get the camera model (to fill the HW macro)
-        cam_model="Unknown"
-        try:
-            pv01=PVUtil.createPV(mydev+":"+cam_name+":Manufacturer_RBV",1000)
-            pv02=PVUtil.createPV(mydev+":"+cam_name+":Model_RBV",1000)
-            cam_model=PVUtil.getString(pv01)+"-"+PVUtil.getString(pv02);
-        except:
-            logger.warning("Could not connect to '"+cam_name+"' to read Manufacturer/Model, using HW="+cam_model)
-        print("Camera: "+cam_name)
-        print("Model: "+cam_model)
-        #print("PV Name: " + str(pvs[0])) #+ " DEVICE: " + device_actual)
-        #trick to update the subpanel
+        # Reload the embedded panel with the new macros
+        # (DEVICE is passed through the launcher button, do not override it)
         widget.setPropertyValue("file", "")
         macros = widget.getPropertyValue("macros")
-        #do not set the DEVICE, use the one passed through the button!
-        #macros.add("DEVICE", device_actual)
         macros.add("CAM", cam_name)
         macros.add("HW", cam_model)
+        widget.setPropertyValue("macros", macros)
         widget.setPropertyValue("file", "CompactCamera.bob")
-    else:
-        pass;
-else:
-	pass
-
-
-
